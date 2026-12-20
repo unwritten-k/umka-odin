@@ -9,9 +9,6 @@ when UMKA_SHARED {
     else when ODIN_OS == .Windows {
         foreign import lib "windows/libumka.dll"
     }
-    else when ODIN_OS == .Darwin {
-        foreign import lib "darwin/libumka.dylib"
-    }
     else {
         foreign import lib "system:umka"
     }
@@ -22,9 +19,6 @@ else {
     }
     else when ODIN_OS == .Windows {
         foreign import lib "windows/libumka_static.lib"
-    }
-    else when ODIN_OS == .Darwin {
-        foreign import lib "darwin/libumka_static_darwin.a"
     }
     else {
         foreign import lib "system:umka"
@@ -52,13 +46,43 @@ ExternFunc :: #type proc "c" (params: [^]StackSlot, result: ^StackSlot)
 HookEvent :: enum {
     UMKA_HOOK_CALL,
     UMKA_HOOK_RETURN,
+    UMKA_HOOK_RESUME,
 
     _,
 }
 
-HookFunc :: #type proc "c" (fileName, funcName:cstring, line:i32)
+HookFunc :: #type proc "c" (fileName, funcName:cstring, fiberId:i32)
 
 Type :: struct {}
+
+TypeKind :: enum i32 {
+    TYPE_NONE,
+    TYPE_FORWARD,
+    TYPE_VOID,
+    TYPE_NULL,          // Base type for 'null' constant only
+    TYPE_INT8,
+    TYPE_INT16,
+    TYPE_INT32,
+    TYPE_INT,
+    TYPE_UINT8,
+    TYPE_UINT16,
+    TYPE_UINT32,
+    TYPE_UINT,
+    TYPE_BOOL,
+    TYPE_CHAR,
+    TYPE_REAL32,
+    TYPE_REAL,
+    TYPE_PTR,
+    TYPE_ARRAY,
+    TYPE_DYNARRAY,
+    TYPE_STR,           // Pointer of a special kind that admits assignment of string literals, concatenation and comparison by content
+    TYPE_MAP,
+    TYPE_STRUCT,
+    TYPE_INTERFACE,
+    TYPE_CLOSURE,
+    TYPE_FIBER,         // Pointer of a special kind
+    TYPE_FN
+}
 
 DynArray :: struct ($T: typeid)  {
     type: ^Type,
@@ -91,9 +115,11 @@ Error :: struct {
 
 WarningCallback :: #type proc "c" (warning: ^Error)
 
+ModuleCallback :: #type proc "c" (umka: ^Umka, fileName:cstring)
+
 // function typedefs
 fn_UmkaAlloc           :: #type proc "c" () -> ^Umka
-fn_UmkaInit            :: #type proc "c" (umka: ^Umka, fileName, sourceString: cstring, stackSize: i32, reserver: rawptr, argc: i32, argv: [^]^byte, fileSystemEnabled, implLibsEnabled: bool, warning: WarningCallback) -> bool
+fn_UmkaInit            :: #type proc "c" (umka: ^Umka, fileName, sourceString: cstring, stackSize: i32, moduleCallback: ModuleCallback, argc: i32, argv: [^]^byte, fileSystemEnabled, implLibsEnabled: bool, warningCallback: WarningCallback) -> bool
 fn_UmkaCompile         :: #type proc "c" (umka: ^Umka,) -> bool
 fn_UmkaRun             :: #type proc "c" (umka: ^Umka,) -> i32
 fn_UmkaCall            :: #type proc "c" (umka: ^Umka, fn: ^FuncContext) -> i32
@@ -109,7 +135,7 @@ fn_UmkaSetHook         :: #type proc "c" (umka: ^Umka, event: HookEvent, hook: H
 fn_UmkaAllocData       :: #type proc "c" (umka: ^Umka, size: i32, onFree: ExternFunc) -> rawptr
 fn_UmkaIncRef          :: #type proc "c" (umka: ^Umka, ptr: rawptr)
 fn_UmkaDecRef          :: #type proc "c" (umka: ^Umka, ptr: rawptr)
-fn_UmkaGetMapItem      :: #type proc "c" (umka: ^Umka, map_: ^Map, key: StackSlot) -> rawptr
+fn_UmkaGetMapItem      :: #type proc "c" (umka: ^Umka, umka_map: ^Map, key: rawptr) -> rawptr
 fn_UmkaMakeStr         :: #type proc "c" (umka: ^Umka, str: cstring) -> [^]byte
 fn_UmkaGetStrLen       :: #type proc "c" (str: [^]u8) -> i32
 fn_UmkaMakeDynArray    :: #type proc "c" (umka: ^Umka, array: rawptr, type: ^Type, len: i32)
@@ -130,6 +156,13 @@ fn_UmkaGetFieldType    :: #type proc "c" (structType: ^Type, fieldName: cstring)
 fn_UmkaGetMapKeyType   :: #type proc "c" (mapType: ^Type) -> ^Type
 fn_UmkaGetMapItemType  :: #type proc "c" (mapType: ^Type) -> ^Type
 fn_UmkaAddClosure      :: #type proc "c" (umka: ^Umka, name: cstring, func: ExternFunc, upvalue: rawptr)
+fn_UmkaGetFieldName    :: #type proc "c" (structType: ^Type, index: i32) -> cstring
+fn_UmkaGetFieldOffset  :: #type proc "c" (structType: ^Type, fieldName: cstring) -> i32
+fn_UmkaGetMapKeys      :: #type proc "c" (umka: ^Umka, umka_map: ^Map, keys: rawptr)
+fn_UmkaGetTypeKind     :: #type proc "c" (type: ^Type) -> TypeKind
+fn_UmkaGetTypeSize     :: #type proc "c" (type: ^Type) -> i32
+fn_UmkaGetTypeLen      :: #type proc "c" (type: ^Type) -> i32
+
 
 API :: struct {
     umkaAlloc           : fn_UmkaAlloc,
@@ -169,13 +202,19 @@ API :: struct {
     umkaGetFieldType    : fn_UmkaGetFieldType,
     umkaGetMapKeyType   : fn_UmkaGetMapKeyType,
     umkaGetMapItemType  : fn_UmkaGetMapItemType,
-    umkaAddClosure      : fn_UmkaAddClosure
+    umkaAddClosure      : fn_UmkaAddClosure,
+    umkaGetFieldName    : fn_UmkaGetFieldName,
+    umkaGetFieldOffset  : fn_UmkaGetFieldOffset,
+    umkaGetMapKeys      : fn_UmkaGetMapKeys,
+    umkaGetTypeKind     : fn_UmkaGetTypeKind,
+    umkaGetTypeSize     : fn_UmkaGetTypeSize,
+    umkaGetTypeLen      : fn_UmkaGetTypeLen,
 } // UmkaAPI
 
 @(default_calling_convention="c", link_prefix="umka")
 foreign lib {
     Alloc           :: proc() -> ^Umka ---
-    Init            :: proc(umka: ^Umka, fileName:cstring, sourceString:cstring=nil, stackSize: i32=1024*1024, reserver: rawptr=nil, argc: i32=0, argv: [^]^byte=nil, fileSystemEnabled:bool=false, implLibsEnabled:bool=false, warning: WarningCallback=nil) -> bool ---
+    Init            :: proc(umka: ^Umka, fileName:cstring, sourceString:cstring=nil, stackSize: i32=1024*1024, moduleCallback: ModuleCallback=nil, argc: i32=0, argv: [^]^byte=nil, fileSystemEnabled:bool=false, implLibsEnabled:bool=false, warningCallback: WarningCallback=nil) -> bool ---
     Compile         :: proc(umka: ^Umka,) -> bool ---
     Run             :: proc(umka: ^Umka,) -> i32 ---
     Call            :: proc(umka: ^Umka, fn: ^FuncContext) -> i32 ---
@@ -191,7 +230,7 @@ foreign lib {
     AllocData       :: proc(umka: ^Umka, size: i32, onFree: ExternFunc=nil) -> rawptr ---
     IncRef          :: proc(umka: ^Umka, ptr: rawptr) ---
     DecRef          :: proc(umka: ^Umka, ptr: rawptr) ---
-    GetMapItem      :: proc(umka: ^Umka, map_: ^Map, key: StackSlot) -> rawptr ---
+    GetMapItem      :: proc(umka: ^Umka, umka_map: ^Map, key: rawptr) -> rawptr ---
     MakeStr         :: proc(umka: ^Umka, str: cstring) -> [^]byte ---
     GetStrLen       :: proc(str: [^]u8) -> i32 ---
     MakeDynArray    :: proc(umka: ^Umka, array: rawptr, type: ^Type, len: i32) ---
@@ -203,7 +242,7 @@ foreign lib {
     GetUpValue      :: proc(params: [^]StackSlot) -> ^Any ---
     GetResult       :: proc(params, result: [^]StackSlot) -> ^StackSlot ---
     GetMetadata     :: proc(umka: ^Umka,) -> rawptr ---
-    SetMetadata       :: proc(umka: ^Umka, metadata: rawptr) ---
+    SetMetadata     :: proc(umka: ^Umka, metadata: rawptr) ---
     MakeStruct      :: proc(umka: ^Umka, type: ^Type) ---
     GetBaseType     :: proc(type: ^Type) -> ^Type ---
     GetParamType    :: proc(params: [^]StackSlot, index: i32) -> ^Type ---
@@ -212,6 +251,12 @@ foreign lib {
     GetMapKeyType   :: proc(mapType: ^Type) -> ^Type ---
     GetMapItemType  :: proc(mapType: ^Type) -> ^Type ---
     AddClosure      :: proc(umka: ^Umka, name: cstring, func: ExternFunc, upvalue: rawptr) ---
+    GetFieldName    :: proc(structType: ^Type, index: i32) -> cstring ---
+    GetFieldOffset  :: proc(structType: ^Type, fieldName: cstring) -> i32 ---
+    GetMapKeys      :: proc(umka: ^Umka, umka_map: ^Map, keys: rawptr) ---
+    GetTypeKind     :: proc(type: ^Type) -> TypeKind ---
+    GetTypeSize     :: proc(type: ^Type) -> i32 ---
+    GetTypeLen      :: proc(type: ^Type) -> i32 ---
 }
 
 get_api :: #force_inline proc "contextless" (umka: ^Umka) -> ^API {
