@@ -5,7 +5,7 @@ import ray "vendor:raylib"
 
 import um "../../"
 
-rlDrawPlane :: proc "c" (params, result: [^]um.StackSlot) {
+rlDrawPlane :: proc "c" (params: [^]um.StackSlot, result: ^um.StackSlot) {
     center_pos := cast(^ray.Vector3)um.GetParam(params, 0)
     size := cast(^ray.Vector2)um.GetParam(params, 1)
     color := cast(^ray.Color)um.GetParam(params, 2)
@@ -13,7 +13,7 @@ rlDrawPlane :: proc "c" (params, result: [^]um.StackSlot) {
     ray.DrawPlane(center_pos^, size^, color^)
 }
 
-rlDrawCube :: proc "c" (params, result: [^]um.StackSlot) {
+rlDrawCube :: proc "c" (params: [^]um.StackSlot, result: ^um.StackSlot) {
 
     position := cast(^ray.Vector3)um.GetParam(params, 0)
     width  := cast(f32) um.GetParam(params, 1).realVal

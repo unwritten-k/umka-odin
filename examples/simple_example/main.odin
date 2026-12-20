@@ -4,7 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import um "../../"
 
-print_fn :: proc "c" (params, result: [^]um.StackSlot) {
+print_fn :: proc "c" (params: [^]um.StackSlot, result: ^um.StackSlot) {
     context = runtime.default_context()
 
     bytes := cast([^]byte) um.GetParam(params, 0).ptrVal
