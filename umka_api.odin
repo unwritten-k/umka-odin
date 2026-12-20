@@ -115,7 +115,7 @@ Error :: struct {
 
 WarningCallback :: #type proc "c" (warning: ^Error)
 
-ModuleCallback :: #type proc "c" (umka: ^Umka, fileName:cstring)
+ModuleCallback :: #type proc "c" (umka: ^Umka, fileName:cstring) -> cstring
 
 // function typedefs
 fn_UmkaAlloc           :: #type proc "c" () -> ^Umka
